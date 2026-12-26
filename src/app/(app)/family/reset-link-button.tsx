@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { PendingLabel } from "@/components/pending-label";
 import { Button } from "@/components/ui/button";
 import { createResetLink, type ResetLinkState } from "./actions";
 import { CopyLink } from "./copy-link";
@@ -25,7 +26,7 @@ export function ResetLinkButton({ userId, name, ttlHours }: { userId: string; na
     <form action={formAction} className="grid justify-items-start gap-1 sm:justify-items-end">
       <input type="hidden" name="userId" value={userId} />
       <Button type="submit" variant="outline" size="sm" disabled={pending}>
-        {pending ? "Creating…" : "Password reset link"}
+        <PendingLabel pending={pending} idle="Password reset link" busy="Creating…" />
       </Button>
       {state.status === "error" ? <p className="text-sm text-destructive">{state.error}</p> : null}
     </form>

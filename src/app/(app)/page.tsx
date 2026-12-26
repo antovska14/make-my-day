@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { listTrackedItems } from "@/lib/items";
 import { requireUser } from "@/lib/session";
+import { AddItemForm } from "./_items/add-item-form";
+import { ItemList } from "./_items/item-list";
 
 export const metadata: Metadata = { title: "My items" };
 
@@ -13,18 +17,18 @@ export default function ItemsPage() {
           <Greeting />
         </Suspense>
       </div>
-      <section
-        aria-labelledby="empty-items-title"
-        className="grid justify-items-center gap-2 rounded-xl border border-dashed bg-card px-6 py-12 text-center"
-      >
-        <h2 id="empty-items-title" className="text-base font-medium">
-          No items yet
-        </h2>
-        <p className="max-w-sm text-sm text-pretty text-muted-foreground">
-          Soon you&apos;ll paste a product link here, and you&apos;ll get a notification whenever its price
-          changes.
-        </p>
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>Add an item</CardTitle>
+          <CardDescription>Copy the link of a product page from the store and paste it here.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <AddItemForm />
+        </CardContent>
+      </Card>
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-xl border bg-card" aria-busy="true" />}>
+        <Items />
+      </Suspense>
     </div>
   );
 }
@@ -32,4 +36,9 @@ export default function ItemsPage() {
 async function Greeting() {
   const user = await requireUser();
   return <p className="text-sm text-muted-foreground">Hi {user.name}.</p>;
+}
+
+async function Items() {
+  const user = await requireUser();
+  return <ItemList items={await listTrackedItems(user.id)} />;
 }

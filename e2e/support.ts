@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { invite } from "@/db/schema";
 import { createInvite, hashInviteToken, type InviteRole } from "@/lib/invites";
+import { STORE_URL } from "./ports";
 
 export const PASSWORD = "family-test-password-1";
 export const NEW_PASSWORD = "family-test-password-2";
@@ -76,4 +77,20 @@ export async function logIn(page: Page, email: string, password: string): Promis
 export async function logOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.getByRole("heading", { name: "Log in" })).toBeVisible();
+}
+
+export function storeLink(path: string): string {
+  return `${STORE_URL}${path}`;
+}
+
+export async function lookUp(page: Page, link: string): Promise<void> {
+  await page.getByLabel("Product link").fill(link);
+  await page.getByRole("button", { name: "Look up" }).click();
+}
+
+export async function addProduct(page: Page, link: string, title: string): Promise<void> {
+  await lookUp(page, link);
+  await expect(page.getByRole("region", { name: "Product found" })).toContainText(title);
+  await page.getByRole("button", { name: "Add to my items" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Added ${title} to your list.` })).toBeVisible();
 }

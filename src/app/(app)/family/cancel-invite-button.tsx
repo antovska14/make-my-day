@@ -1,6 +1,7 @@
 "use client";
 
 import { useFormStatus } from "react-dom";
+import { PendingLabel } from "@/components/pending-label";
 import { Button } from "@/components/ui/button";
 import { cancelInvite } from "./actions";
 
@@ -17,7 +18,7 @@ function SubmitButton({ email }: { email: string }) {
   const { pending } = useFormStatus();
   return (
     <Button type="submit" variant="outline" size="sm" disabled={pending} aria-label={`Cancel invite for ${email}`}>
-      {pending ? "Cancelling…" : "Cancel invite"}
+      <PendingLabel pending={pending} idle="Cancel invite" busy="Cancelling…" />
     </Button>
   );
 }

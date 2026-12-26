@@ -49,6 +49,39 @@ describe("readProductFromHtml", () => {
     expect(readProductFromHtml(html)).toMatchObject({ title: "Lamp", priceCents: 129990, availability: "unknown" });
   });
 
+  it("reads Open Graph price tags when the page has no JSON-LD product", () => {
+    const html = `<head>
+      <meta property="og:title" content="Tom &amp; Jerry mug">
+      <meta content="/images/mug.jpg" property="og:image">
+      <meta property='product:price:amount' content='12,90'>
+      <meta property="product:price:currency" content="EUR">
+      <meta property="product:availability" content="out of stock">
+    </head>`;
+
+    expect(readProductFromHtml(html, new URL("https://shop.example.com/mugs/tom-and-jerry"))).toEqual({
+      title: "Tom & Jerry mug",
+      imageUrl: "https://shop.example.com/images/mug.jpg",
+      priceCents: 1290,
+      currency: "EUR",
+      availability: "out_of_stock",
+    });
+  });
+
+  it("resolves a relative JSON-LD image and drops one that isn't a web address", () => {
+    const page = new URL("https://shop.example.com/p/1");
+    const product = (image: unknown) =>
+      readProductFromHtml(
+        jsonLd({ "@type": "Product", name: "Fan &#8211; 40 cm", image, offers: { price: 30, priceCurrency: "EUR" } }),
+        page,
+      );
+
+    expect(product("//cdn.example.com/fan.jpg")).toMatchObject({
+      title: "Fan – 40 cm",
+      imageUrl: "https://cdn.example.com/fan.jpg",
+    });
+    expect(product("javascript:alert(1)")?.imageUrl).toBeNull();
+  });
+
   it("returns null when the page has no product price", () => {
     expect(readProductFromHtml(jsonLd({ "@type": "Product", name: "No offer" }))).toBeNull();
     expect(readProductFromHtml("<html><body>Nothing here</body></html>")).toBeNull();

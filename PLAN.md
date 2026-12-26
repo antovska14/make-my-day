@@ -29,7 +29,7 @@ A web app for the family. Each person pastes product links from online stores. O
 | UI | Tailwind CSS + shadcn/ui, installable as a PWA | Mobile-friendly; iPhone web push needs the app on the home screen |
 | Database | Postgres on Neon (Vercel Marketplace, free tier) + Drizzle ORM | Relational data, typed queries |
 | Auth | Better Auth, email + password | Built-in hashing, DB sessions, password reset, invite flow |
-| Price reading | `fetch` + a small built-in JSON-LD reader; parse5 when per-store selectors are needed | Plain HTML is enough for stores that publish product data. Not cheerio: its current release depends on parser versions with open security advisories |
+| Price reading | `fetch` + a small built-in JSON-LD and Open Graph reader; parse5 when per-store selectors are needed | Plain HTML is enough for stores that publish product data. Not cheerio: its current release depends on parser versions with open security advisories |
 | Scheduling | Vercel Schedules, one daily schedule | Runs in a set timezone, so 09:00 stays 09:00 across daylight saving |
 | Push | Web Push (VAPID) with the `web-push` library + a service worker | Free, standard, works on Android, desktop and iPhone |
 | Email | Gmail SMTP with an app password, sent with Nodemailer | No domain needed; summaries, invites, password resets |
@@ -42,10 +42,10 @@ Every service runs on its free tier.
 
 ### Adding an item
 
-1. The person pastes a link.
-2. The server loads the page right away and reads the title, image, price, currency and stock status.
-3. The app shows a preview to confirm. If no price is found, it says the store is not supported yet and saves nothing.
-4. On confirm, the item is saved with the current price as the starting price and the first entry in its history.
+1. The person pastes a link. The app cleans it up first: it adds `https://` when the scheme is missing and drops the `#` part and tracking parameters (`utm_*`, `fbclid`, `gclid` and similar), so the same product is stored once.
+2. The server loads the page right away, following redirects, and reads the title, image, price, currency and stock status.
+3. The app shows a preview to confirm. If the page can't be opened or has no price, it says so and saves nothing. A link that is already on the person's list, directly or through a redirect, is turned down.
+4. The reading is saved to the product and its history. On confirm, the person's tracked item is created with that price as the starting price.
 
 If two people track the same link, the product is stored once and each person has their own tracked item pointing to it.
 
@@ -55,7 +55,7 @@ If two people track the same link, the product is stored once and each person ha
 2. The job records today's run. If today already has a finished run (a repeated delivery), it stops, so nobody is notified twice.
 3. Every product tracked by anyone is loaded once and its price read.
 4. Every check is saved to the price history, whether it succeeded or failed.
-5. Each price is compared with the previous successful check. Any difference is a change.
+5. Each price is compared with the price from the previous daily check, so a reading taken in between, when someone looks up the same link, does not hide a change. Any difference is a change.
 6. Each person gets one push per changed item they track and one summary email listing all their changes.
 7. The run is marked finished.
 
@@ -63,7 +63,7 @@ At family scale (tens of items) one run finishes well within Vercel's function t
 
 ### Removing an item
 
-Removing deletes that person's tracked item. The product and its history stay while anyone else tracks it, and are deleted when nobody does.
+Removing deletes that person's tracked item. The product and its history stay while anyone tracks it. The daily check deletes products that nobody tracks and that weren't read in the last day, which also covers previews that were never added.
 
 ## Data model
 
@@ -73,22 +73,29 @@ Prices are stored as integer cents with a currency code.
 |---|---|
 | Better Auth tables | user, session, account, verification (managed by Better Auth) |
 | user (extra columns) | role (admin or user, from the Better Auth admin plugin), email_enabled (phase 4) |
-| check_runs | run_date (unique), started_at, finished_at, products_checked, failures |
+| check_run (phase 3) | run_date (unique), started_at, finished_at, products_checked, failures |
 | invite | email, role, token_hash (only the hash of the link token is stored), invited_by_id, expires_at, accepted_at, revoked_at |
-| products | url (normalized, unique), store, title, image_url, currency, last_price, last_availability, last_checked_at, last_success_at, consecutive_failures |
-| tracked_items | user_id, product_id, price_at_add, added_at, failure_notified_at; unique (user_id, product_id) |
-| price_checks | product_id, checked_at, ok, price, currency, availability, error |
-| push_subscriptions | user_id, endpoint (unique), p256dh, auth, user_agent, created_at |
+| product | url (cleaned up, unique), store, title, image_url, currency, last_price_cents, last_availability (in_stock, out_of_stock or unknown), last_checked_at, last_success_at, consecutive_failures |
+| tracked_item | user_id, product_id, price_at_add_cents, added_at, failure_notified_at; unique (user_id, product_id) |
+| price_check | product_id, checked_at, ok, price_cents, currency, availability, error |
+| push_subscription (phase 4) | user_id, endpoint (unique), p256dh, auth, user_agent, created_at |
 
 ## Price reading
 
 Tried in order, stopping at the first that finds a price:
 
 1. schema.org `Product` JSON-LD: `offers.price`, `offers.priceCurrency`, `offers.availability`. Handles `Offer`, `AggregateOffer`, arrays and `@graph`.
-2. Meta tags: `product:price:amount` and `og:price:amount`.
-3. Store-specific CSS selectors, kept in a per-domain config (for Technopolis: `.price-value`).
+2. Open Graph meta tags: `og:title`, `og:image`, `product:price:amount` or `og:price:amount`, and the matching currency and availability tags.
+3. Store-specific CSS selectors, kept in a per-domain config, added only for a store that needs them.
 
-Fetching is polite: a browser-like user agent, one request at a time per store, a short pause between requests and a 15 second timeout.
+Fetching is polite: a browser-like user agent and a 15 second timeout. The daily check also reads one product at a time per store, with a short pause between requests.
+
+Fetching is also guarded, because the server loads any link a person pastes:
+
+- Only `http` and `https` links without a username or password are read.
+- The host of the link and of every redirect must resolve to a public address. Private, loopback, link-local and other reserved ranges, IPv4 and IPv6, are refused.
+- At most 5 redirects, and only to `http` or `https`.
+- Only HTML pages, and at most 5 MB.
 
 Each supported store has a saved copy of a product page in the test fixtures, and Vitest checks that the reader still gets the right price from it.
 
@@ -132,9 +139,9 @@ Each supported store has a saved copy of a product page in the test fixtures, an
 ## Build phases
 
 0. **Spike (done 2026-12-26):** `/api/spike/technopolis` loads the Technopolis link from Vercel and reads the price. Technopolis does not block Vercel. The route is removed once the daily check exists (phase 3).
-1. **Setup (code done 2026-12-26, deploy waits for Neon):** Neon + Drizzle with migrations, Better Auth with email and password, invite-only signup, Family page with invites and reset links, a matching 404 page. Playwright tests for invites, login, logout and password reset on desktop and mobile Chrome.
-2. **Items:** price reader with fixtures and Vitest tests; add with preview, list, remove.
-3. **Daily check:** the scheduled job, price history, change detection, failure counting, check now.
+1. **Setup (done 2026-12-26):** Neon + Drizzle with migrations, Better Auth with email and password, invite-only signup, Family page with invites and reset links, a matching 404 page. Playwright tests for invites, login, logout and password reset on desktop and mobile Chrome.
+2. **Items (done 2026-12-26):** link clean-up, guarded page fetching, JSON-LD and Open Graph reading; add with preview, list, remove. Playwright tests run against a fake store (`e2e/store/server.mjs`) on desktop and mobile Chrome.
+3. **Daily check:** the scheduled job, price history, change detection, failure counting, check now, deleting products nobody tracks. The e2e tests change prices through the fake store's `POST /prices`.
 4. **Notifications:** PWA manifest, service worker, push subscriptions, summary email, invite and reset emails.
 5. **Polish:** history chart, settings, end-to-end tests of the whole flow (add an item, simulate a price change, check that the push and email go out).
 
@@ -146,9 +153,11 @@ Each supported store has a saved copy of a product page in the test fixtures, an
 | `npm run db:migrate` | Applies the migrations in `drizzle/` to `DATABASE_URL`. |
 | `npm run db:generate` | Writes a new migration after a schema change. |
 | `npm run invite:admin -- <email>` | Prints an admin invite link for `<email>`. |
-| `npm run test:e2e` | Builds the app and runs the Playwright tests against a fresh in-memory database. |
+| `npm run test:e2e` | Builds the app and runs the Playwright tests against a fresh in-memory database and a fake store. |
 
 Copy `.env.example` to `.env.local` and fill in `BETTER_AUTH_SECRET` before `npm run dev`.
+
+The app refuses links to local addresses. To try it with the fake store (`node e2e/store/server.mjs`, links like `http://127.0.0.1:3101/products/kettle`), start it with `ALLOW_PRIVATE_PRODUCT_HOSTS=true`. Never set that in Vercel.
 
 ## Deploying
 

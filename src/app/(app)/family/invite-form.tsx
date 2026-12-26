@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { FormField } from "@/components/form-field";
+import { PendingLabel } from "@/components/pending-label";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { inviteMember, type InviteMemberState } from "./actions";
@@ -26,7 +27,7 @@ export function InviteForm({ inviteTtlDays }: { inviteTtlDays: number }) {
           error={state.status === "error" ? state.error : undefined}
         />
         <Button type="submit" disabled={pending} className="sm:mt-[22px]">
-          {pending ? "Creating…" : "Create invite link"}
+          <PendingLabel pending={pending} idle="Create invite link" busy="Creating…" />
         </Button>
       </form>
       {state.status === "created" ? (

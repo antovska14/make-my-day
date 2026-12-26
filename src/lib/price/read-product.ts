@@ -13,15 +13,54 @@ type JsonObject = Record<string, unknown>;
 const JSON_LD_SCRIPT =
   /<script\b[^>]*\btype\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script\s*>/gi;
 
-export function readProductFromHtml(html: string): ProductInfo | null {
+const META_TAG = /<meta\b[^>]*>/gi;
+const ATTRIBUTE = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+
+/**
+ * Reads the product from the page's JSON-LD data, or from its Open Graph price tags when it has none.
+ * Relative image links are resolved against `pageUrl`.
+ */
+export function readProductFromHtml(html: string, pageUrl?: URL): ProductInfo | null {
+  const product = readJsonLdProduct(html) ?? readMetaProduct(html);
+  if (!product) return null;
+  return { ...product, imageUrl: absoluteWebUrl(product.imageUrl, pageUrl) };
+}
+
+function readJsonLdProduct(html: string): ProductInfo | null {
   for (const node of jsonLdNodes(html)) {
     if (!hasType(node, "Product")) continue;
     const offer = readOffer(node.offers);
-    const title = typeof node.name === "string" ? node.name.replace(/\s+/g, " ").trim() : "";
+    const title = typeof node.name === "string" ? cleanText(node.name) : "";
     if (!offer || !title) continue;
     return { title, imageUrl: readImage(node.image), ...offer };
   }
   return null;
+}
+
+function readMetaProduct(html: string): ProductInfo | null {
+  const meta = new Map<string, string>();
+  for (const [tag] of html.matchAll(META_TAG)) {
+    const attributes = new Map<string, string>();
+    for (const match of tag.matchAll(ATTRIBUTE)) {
+      attributes.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4]);
+    }
+    const key = (attributes.get("property") ?? attributes.get("name"))?.toLowerCase();
+    const content = attributes.get("content");
+    if (key && content !== undefined && !meta.has(key)) meta.set(key, decodeEntities(content));
+  }
+
+  const title = cleanText(meta.get("og:title") ?? "");
+  const priceCents = parsePriceCents(meta.get("product:price:amount") ?? meta.get("og:price:amount"));
+  const currency = meta.get("product:price:currency") ?? meta.get("og:price:currency");
+  if (!title || priceCents === null || !currency) return null;
+
+  return {
+    title,
+    imageUrl: meta.get("og:image") ?? null,
+    priceCents,
+    currency,
+    availability: readAvailability(meta.get("product:availability") ?? meta.get("og:availability")),
+  };
 }
 
 function jsonLdNodes(html: string): JsonObject[] {
@@ -67,9 +106,9 @@ function parsePriceCents(value: unknown): number | null {
 }
 
 function readAvailability(value: unknown): Availability {
-  const name = String(value ?? "").split("/").pop() ?? "";
-  if (["InStock", "LimitedAvailability", "OnlineOnly"].includes(name)) return "in_stock";
-  if (["OutOfStock", "SoldOut", "Discontinued"].includes(name)) return "out_of_stock";
+  const name = (String(value ?? "").split("/").pop() ?? "").replace(/[\s_-]/g, "").toLowerCase();
+  if (["instock", "limitedavailability", "onlineonly"].includes(name)) return "in_stock";
+  if (["outofstock", "oos", "soldout", "discontinued"].includes(name)) return "out_of_stock";
   return "unknown";
 }
 
@@ -78,6 +117,32 @@ function readImage(value: unknown): string | null {
   if (typeof first === "string") return first;
   if (isObject(first) && typeof first.url === "string") return first.url;
   return null;
+}
+
+function absoluteWebUrl(value: string | null, base?: URL): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value, base);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function cleanText(value: string): string {
+  return decodeEntities(value).replace(/\s+/g, " ").trim();
+}
+
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+function decodeEntities(value: string): string {
+  return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, body: string) => {
+    if (body[0] === "#") {
+      const code = body[1].toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    return NAMED_ENTITIES[body.toLowerCase()] ?? entity;
+  });
 }
 
 function hasType(node: JsonObject, type: string): boolean {
