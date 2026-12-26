@@ -10,7 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mts",
+    "db:migrate": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts",
     "db:local": "pglite-server --db=.data/pglite --port=54322 --max-connections=10",
     "invite:admin": "node --env-file-if-exists=.env.local --import tsx scripts/create-admin-invite.ts",
     "test:e2e": "pglite-server --db=memory:// --port=0 --max-connections=10 --include-database-url --exit-after-run --run \"npm run db:migrate && DATABASE_POOL_MAX=1 playwright test\""
@@ -43,7 +43,7 @@
     "@types/react-dom": "^19",
     "auth": "^1.7.32",
     "drizzle-kit": "^0.31.11",
-    "eslint": "^10",
+    "eslint": "^9.39.5",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.16",

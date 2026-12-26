@@ -153,8 +153,10 @@ Copy `.env.example` to `.env.local` and fill in `BETTER_AUTH_SECRET` before `npm
 ## Deploying
 
 - Production needs `DATABASE_URL` (added by the Neon integration), `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL=https://make-my-day-sim.vercel.app`.
-- The Vercel build runs the migrations first (`vercel.json`), so a schema change goes live with the deploy that ships it.
-- A preview deploy runs the migrations too. While preview and production share one database, only deploy previews of changes that are safe for production.
+- The Vercel build runs the migrations first (`vercel.json`), over Neon's direct connection, so a schema change goes live with the deploy that ships it.
+- The Neon variables are connected to Preview too. Preview deploys skip the migrations, but they still read and write the production data, so deploys go out with `npx vercel deploy --prod` only.
+- `vercel env pull` writes a placeholder for variables stored as secrets, including the Neon ones. To create an admin invite against production, copy the database's connection string from the Neon console and paste it at the hidden prompt of:
+  `read -rs "DATABASE_URL?Neon connection string: " && echo && DATABASE_URL="$DATABASE_URL" BETTER_AUTH_URL=https://make-my-day-sim.vercel.app node --import tsx scripts/create-admin-invite.ts <email>; unset DATABASE_URL`
 
 ## Open items
 
